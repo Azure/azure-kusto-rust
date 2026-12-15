@@ -6,26 +6,25 @@ on:
 
 name: Rust Build, Test, and Lint
 permissions:
-  checks: write
-  pull-requests: write
-  id-token: write
   contents: read
 
 jobs:
   build-data:
     runs-on: ubuntu-latest
+    permissions:
+      checks: write # clippy-check and test result annotations
+      pull-requests: write # test result PR comments
+      id-token: write # Azure OIDC login
+      contents: read
     environment: build
     env:
       RUST_BACKTRACE: 1
       RUST_LOG: debug
+      CARGO2JUNIT_VERSION: 0.1.15
     steps:
-      - name: Azure login
-        uses: azure/login@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-      - uses: actions/checkout@50fbc622fc4ef5163becd7fab6573eac35f8462e # v1.2.0
+          persist-credentials: false
       - uses: actions-rs/toolchain@16499b5e05bf2e26879000db0c1d13f7e13fa3af # v1.0.7
         with:
           toolchain: nightly
@@ -42,10 +41,16 @@ jobs:
         uses: actions/cache@6f8efc29b200d32929f49075959781ed54ec270c # v3.5.0
         with:
           path: ~/.cargo/bin/cargo2junit
-          key: ${{ runner.os }}-cargo2junit
+          key: ${{ runner.os }}-cargo2junit-${{ env.CARGO2JUNIT_VERSION }}
       - name: install cargo2junit
         if: steps.cache-cargo2junit.outputs.cache-hit != 'true'
-        run: cargo install cargo2junit
+        run: cargo install cargo2junit --version "${CARGO2JUNIT_VERSION}" --locked
+      - name: Azure login
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       - name: Test
         run: cargo test --all-features --no-fail-fast -- -Z unstable-options --format json --report-time | tee results.json && cat results.json | cargo2junit > results.xml
         env:
