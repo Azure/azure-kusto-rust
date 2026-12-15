@@ -57,11 +57,14 @@ jobs:
         if: always()
         with:
           check_name: Unit Test Results
+          # Fork PRs get a read-only token; publish to the job summary only.
+          check_run: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'false' || 'true' }}
+          comment_mode: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'off' || 'always' }}
 
-  # Azure-backed tests; only for trusted refs (never fork PRs).
+  # Azure-backed tests; only for reviewed code on main (never PRs).
   integration-tests:
     needs: build-data
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     environment: build
     permissions:
