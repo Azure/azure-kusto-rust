@@ -34,9 +34,14 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - run: cargo fmt --all -- --check
       - uses: actions-rs/clippy-check@b5b5f21f4797c02da247df37026fcd0a5024aa4d # v1.0.7
+        if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) }}
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           args: --all-features
+      # Fork PRs get a read-only token, so the check-run based action above cannot annotate.
+      - name: Clippy (fork PR)
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+        run: cargo clippy --all-features
       - name: Cache cargo2junit
         id: cache-cargo2junit
         uses: actions/cache@6f8efc29b200d32929f49075959781ed54ec270c # v3.5.0
@@ -46,17 +51,36 @@ jobs:
       - name: install cargo2junit
         if: steps.cache-cargo2junit.outputs.cache-hit != 'true'
         run: cargo install cargo2junit --version "${CARGO2JUNIT_VERSION}" --locked
-      - name: Unit tests
-        run: cargo test --workspace --all-features --lib --no-fail-fast -- -Z unstable-options --format json --report-time | tee results.json && cargo2junit < results.json > results.xml
+      - name: Build all targets
+        run: cargo test --workspace --all-features --all-targets --no-run
         env:
           CARGO_INCREMENTAL: '0'
-          RUSTFLAGS: '-Ccodegen-units=1 -Cinline-threshold=0 -Clink-dead-code -Coverflow-checks=off -Cpanic=abort -Zpanic_abort_tests'
-          RUSTDOCFLAGS: '-Ccodegen-units=1 -Cinline-threshold=0 -Clink-dead-code -Coverflow-checks=off -Cpanic=abort -Zpanic_abort_tests'
+          RUSTFLAGS: '-Ccodegen-units=1 -Clink-dead-code -Coverflow-checks=off -Cpanic=abort -Zpanic_abort_tests'
+          RUSTDOCFLAGS: '-Ccodegen-units=1 -Clink-dead-code -Coverflow-checks=off -Cpanic=abort -Zpanic_abort_tests'
+      - name: Doc tests
+        run: cargo test --workspace --all-features --doc
+        env:
+          CARGO_INCREMENTAL: '0'
+          RUSTFLAGS: '-Ccodegen-units=1 -Clink-dead-code -Coverflow-checks=off -Cpanic=abort -Zpanic_abort_tests'
+          RUSTDOCFLAGS: '-Ccodegen-units=1 -Clink-dead-code -Coverflow-checks=off -Cpanic=abort -Zpanic_abort_tests'
+      - name: Unit tests
+        # cloud_info::tests::fetch calls a live Azure endpoint; it runs in integration-tests.
+        run: |
+          set -o pipefail
+          status=0
+          cargo test --workspace --all-features --lib --no-fail-fast -- --skip cloud_info::tests::fetch -Z unstable-options --format json --report-time | tee results.json || status=$?
+          cargo2junit < results.json > results.xml
+          exit "$status"
+        env:
+          CARGO_INCREMENTAL: '0'
+          RUSTFLAGS: '-Ccodegen-units=1 -Clink-dead-code -Coverflow-checks=off -Cpanic=abort -Zpanic_abort_tests'
+          RUSTDOCFLAGS: '-Ccodegen-units=1 -Clink-dead-code -Coverflow-checks=off -Cpanic=abort -Zpanic_abort_tests'
       - name: Publish Unit Test Results
         uses: EnricoMi/publish-unit-test-result-action@d0a4676d0e0b938bc201470d88276b7c74c712b3 # v2.24.0
         if: always()
         with:
           check_name: Unit Test Results
+          files: results.xml
           # Fork PRs get a read-only token; publish to the job summary only.
           check_run: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'false' || 'true' }}
           comment_mode: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'off' || 'always' }}
@@ -97,16 +121,23 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       - name: Test
-        run: cargo test --all-features --no-fail-fast -- -Z unstable-options --format json --report-time | tee results.json && cat results.json | cargo2junit > results.xml
+        run: |
+          set -o pipefail
+          status=0
+          cargo test --all-features --no-fail-fast -- -Z unstable-options --format json --report-time | tee results.json || status=$?
+          cargo2junit < results.json > results.xml
+          exit "$status"
         env:
           CARGO_INCREMENTAL: '0'
-          RUSTFLAGS: '-Ccodegen-units=1 -Cinline-threshold=0 -Clink-dead-code -Coverflow-checks=off -Cpanic=abort -Zpanic_abort_tests'
-          RUSTDOCFLAGS: '-Ccodegen-units=1 -Cinline-threshold=0 -Clink-dead-code -Coverflow-checks=off -Cpanic=abort -Zpanic_abort_tests'
+          RUSTFLAGS: '-Ccodegen-units=1 -Clink-dead-code -Coverflow-checks=off -Cpanic=abort -Zpanic_abort_tests'
+          RUSTDOCFLAGS: '-Ccodegen-units=1 -Clink-dead-code -Coverflow-checks=off -Cpanic=abort -Zpanic_abort_tests'
           KUSTO_CLUSTER_URL: ${{ secrets.ENGINE_CONNECTION_STRING }}
           KUSTO_DATABASE: ${{ secrets.TEST_DATABASE }}
       - name: Publish Unit Test Results
         uses: EnricoMi/publish-unit-test-result-action@d0a4676d0e0b938bc201470d88276b7c74c712b3 # v2.24.0
         if: always()
+        with:
+          files: results.xml
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@f32b3a3741e1053eb607407145bc9619351dc93b # v2.1.0
         if: always()
