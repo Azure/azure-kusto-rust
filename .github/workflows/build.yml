@@ -69,8 +69,10 @@ jobs:
           set -o pipefail
           status=0
           cargo test --workspace --all-features --lib --no-fail-fast -- --skip cloud_info::tests::fetch -Z unstable-options --format json --report-time | tee results.json || status=$?
-          cargo2junit < results.json > results.xml
-          exit "$status"
+          conv=0
+          cargo2junit < results.json > results.xml || conv=$?
+          if [ "$status" -ne 0 ]; then exit "$status"; fi
+          exit "$conv"
         env:
           CARGO_INCREMENTAL: '0'
           RUSTFLAGS: '-Ccodegen-units=1 -Clink-dead-code -Coverflow-checks=off -Cpanic=abort -Zpanic_abort_tests'
@@ -125,8 +127,10 @@ jobs:
           set -o pipefail
           status=0
           cargo test --all-features --no-fail-fast -- -Z unstable-options --format json --report-time | tee results.json || status=$?
-          cargo2junit < results.json > results.xml
-          exit "$status"
+          conv=0
+          cargo2junit < results.json > results.xml || conv=$?
+          if [ "$status" -ne 0 ]; then exit "$status"; fi
+          exit "$conv"
         env:
           CARGO_INCREMENTAL: '0'
           RUSTFLAGS: '-Ccodegen-units=1 -Clink-dead-code -Coverflow-checks=off -Cpanic=abort -Zpanic_abort_tests'
