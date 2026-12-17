@@ -20,8 +20,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      checks: write # clippy-check and test result annotations
-      pull-requests: write # test result PR comments
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -33,14 +31,7 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - run: cargo fmt --all -- --check
-      - uses: actions-rs/clippy-check@b5b5f21f4797c02da247df37026fcd0a5024aa4d # v1.0.7
-        if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) }}
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          args: --all-features
-      # Fork PRs get a read-only token, so the check-run based action above cannot annotate.
-      - name: Clippy (fork PR)
-        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+      - name: Clippy
         run: cargo clippy --all-features
       - name: Cache cargo2junit
         id: cache-cargo2junit
@@ -77,15 +68,44 @@ jobs:
           CARGO_INCREMENTAL: '0'
           RUSTFLAGS: '-Ccodegen-units=1 -Clink-dead-code -Coverflow-checks=off -Cpanic=abort -Zpanic_abort_tests'
           RUSTDOCFLAGS: '-Ccodegen-units=1 -Clink-dead-code -Coverflow-checks=off -Cpanic=abort -Zpanic_abort_tests'
-      - name: Publish Unit Test Results
-        uses: EnricoMi/publish-unit-test-result-action@d0a4676d0e0b938bc201470d88276b7c74c712b3 # v2.24.0
+      - name: Upload unit test results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
+          name: unit-test-results
+          path: results.xml
+          if-no-files-found: ignore
+
+  # Publishes results with a write token; never checks out or runs PR code.
+  publish-unit-test-results:
+    needs: build-data
+    if: always() && needs.build-data.result != 'skipped'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read # download artifact
+      checks: write # test result check run
+      pull-requests: write # test result PR comments
+    env:
+      # Fork and Dependabot PRs get a read-only GITHUB_TOKEN; publish to the job summary only.
+      READ_ONLY_TOKEN: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) || github.actor == 'dependabot[bot]' }}
+    steps:
+      - name: Download unit test results
+        id: download
+        # No artifact if build-data failed before the unit tests ran.
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unit-test-results
+          path: unit-test-results
+      - name: Publish Unit Test Results
+        if: steps.download.outcome == 'success'
+        uses: EnricoMi/publish-unit-test-result-action@d0a4676d0e0b938bc201470d88276b7c74c712b3 # v2.24.0
+        with:
           check_name: Unit Test Results
-          files: results.xml
-          # Fork PRs get a read-only token; publish to the job summary only.
-          check_run: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'false' || 'true' }}
-          comment_mode: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'off' || 'always' }}
+          files: unit-test-results/results.xml
+          check_run: ${{ env.READ_ONLY_TOKEN == 'true' && 'false' || 'true' }}
+          comment_mode: ${{ env.READ_ONLY_TOKEN == 'true' && 'off' || 'always' }}
 
   # Azure-backed tests; only for reviewed code on main (never PRs).
   integration-tests:
