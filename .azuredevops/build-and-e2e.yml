@@ -83,7 +83,17 @@ jobs:
       workingDirectory: $(Build.SourcesDirectory)
       inlineScript: |
         set -eo pipefail
-        cargo test --all-features --no-fail-fast -- -Z unstable-options --format json --report-time | tee results.json && cat results.json | cargo2junit > results.xml
+        set +e
+        cargo test --all-features --no-fail-fast -- -Z unstable-options --format json --report-time | tee results.json
+        test_status=$?
+        cargo2junit < results.json > results.xml
+        junit_status=$?
+        set -e
+
+        if [ "$test_status" -ne 0 ]; then
+          exit "$test_status"
+        fi
+        exit "$junit_status"
     env:
       CARGO_INCREMENTAL: '0'
       RUSTFLAGS: '-Ccodegen-units=1 -Clink-dead-code -Coverflow-checks=off -Cpanic=abort -Zpanic_abort_tests'
