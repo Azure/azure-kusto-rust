@@ -1,6 +1,7 @@
 # Microsoft Azure Kusto (Azure Data Explorer) SDK for Rust
 
-[![Rust Build, Test, and Lint](https://github.com/Azure/azure-kusto-rust/actions/workflows/build.yml/badge.svg)](https://github.com/Azure/azure-kusto-rust/actions/workflows/build.yml)
+Rust Build, Test, and Lint: Azure Pipelines (internal)
+
 [![codecov](https://codecov.io/gh/Azure/azure-kusto-rust/branch/main/graph/badge.svg?token=0MDnbSizwx)](https://codecov.io/gh/Azure/azure-kusto-rust)
 
 _This repo is still in the early stages of development, and doesn't yet have an official release - use with caution._

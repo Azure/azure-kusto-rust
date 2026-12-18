@@ -1,14 +1,111 @@
-# Temporary Azure Pipelines bootstrap for .github/workflows/build.yml
-
 trigger:
-- main
+  branches:
+    include:
+    - main
 
 pr:
-- main
+  branches:
+    include:
+    - '*'
 
 pool:
   vmImage: ubuntu-latest
 
-steps:
-- script: echo "Hello from Azure Pipelines"
-  displayName: Hello world
+variables:
+- group: azure-kusto-rust-e2e
+- name: RUST_BACKTRACE
+  value: '1'
+- name: RUST_LOG
+  value: debug
+- name: CARGO2JUNIT_ROOT
+  value: $(Pipeline.Workspace)/cargo2junit
+
+jobs:
+- job: BuildData
+  displayName: Rust Build, Test, and Lint
+  timeoutInMinutes: 60
+  steps:
+  - checkout: self
+    clean: true
+    persistCredentials: false
+
+  - bash: |
+      set -euo pipefail
+      rustup toolchain install nightly --profile minimal --component rustfmt,clippy
+      rustup override set nightly
+      rustc --version
+      cargo --version
+      echo "##vso[task.setvariable variable=RUSTC_VERSION]$(rustc --version)"
+      echo "##vso[task.setvariable variable=CARGO_HOME_DIR]${CARGO_HOME:-$HOME/.cargo}"
+      echo "##vso[task.prependpath]$(CARGO2JUNIT_ROOT)/bin"
+    displayName: Install nightly Rust toolchain
+
+  - task: Cache@2
+    displayName: Cache cargo registry
+    inputs:
+      key: '"cargo-registry" | "$(Agent.OS)" | "$(RUSTC_VERSION)" | **/Cargo.toml'
+      restoreKeys: |
+        "cargo-registry" | "$(Agent.OS)" | "$(RUSTC_VERSION)"
+      path: $(CARGO_HOME_DIR)/registry
+
+  - task: Cache@2
+    displayName: Cache cargo target directory
+    inputs:
+      key: '"cargo-target" | "$(Agent.OS)" | "$(RUSTC_VERSION)" | **/Cargo.toml'
+      restoreKeys: |
+        "cargo-target" | "$(Agent.OS)" | "$(RUSTC_VERSION)"
+      path: $(Build.SourcesDirectory)/target
+
+  - bash: cargo fmt --all -- --check
+    displayName: Check formatting
+
+  - bash: cargo clippy --all-features
+    displayName: Run clippy
+
+  - task: Cache@2
+    displayName: Cache cargo2junit
+    inputs:
+      key: '"cargo2junit" | "$(Agent.OS)"'
+      path: $(CARGO2JUNIT_ROOT)
+      cacheHitVar: CARGO2JUNIT_CACHE_HIT
+
+  - bash: cargo install cargo2junit --root "$(CARGO2JUNIT_ROOT)"
+    displayName: Install cargo2junit
+    condition: and(succeeded(), ne(variables['CARGO2JUNIT_CACHE_HIT'], 'true'))
+
+  - task: AzureCLI@2
+    displayName: Test
+    condition: and(succeeded(), ne(variables['System.PullRequest.IsFork'], 'True'))
+    inputs:
+      azureSubscription: kusto-connectors-arm-sc
+      scriptType: bash
+      scriptLocation: inlineScript
+      workingDirectory: $(Build.SourcesDirectory)
+      inlineScript: |
+        set -eo pipefail
+        set +e
+        cargo test --all-features --no-fail-fast -- -Z unstable-options --format json --report-time | tee results.json
+        test_status=$?
+        cargo2junit < results.json > results.xml
+        junit_status=$?
+        set -e
+
+        if [ "$test_status" -ne 0 ]; then
+          exit "$test_status"
+        fi
+        exit "$junit_status"
+    env:
+      CARGO_INCREMENTAL: '0'
+      RUSTFLAGS: '-Ccodegen-units=1 -Clink-dead-code -Coverflow-checks=off -Cpanic=abort -Zpanic_abort_tests'
+      RUSTDOCFLAGS: '-Ccodegen-units=1 -Clink-dead-code -Coverflow-checks=off -Cpanic=abort -Zpanic_abort_tests'
+      KUSTO_CLUSTER_URL: $(ENGINE_CONNECTION_STRING)
+      KUSTO_DATABASE: $(TEST_DATABASE)
+
+  - task: PublishTestResults@2
+    displayName: Publish Unit Test Results
+    condition: succeededOrFailed()
+    inputs:
+      testResultsFormat: JUnit
+      testResultsFiles: results.xml
+      searchFolder: $(Build.SourcesDirectory)
+      testRunTitle: Rust Build, Test, and Lint
