@@ -1,0 +1,26 @@
+name: Rust unit tests
+
+on:
+  push:
+    branches: ['main']
+  pull_request:
+    branches: ['**']
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    name: Rust unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install nightly Rust toolchain
+        run: |
+          rustup toolchain install nightly --profile minimal
+          rustup override set nightly
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: Run library unit tests
+        run: cargo test --workspace --all-features --lib --no-fail-fast
